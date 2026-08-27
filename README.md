@@ -32,8 +32,9 @@ one you were looking for.
 herdr plugin install ivorpad/herdr-ports
 ```
 
-Needs Herdr 0.7.5 or newer, `python3`, and `lsof`. macOS and Linux, no build step,
-no dependencies.
+Needs Herdr 0.7.5 or newer and `python3` (3.7+). Reads ports through `lsof`, or
+through `ss` and `/proc` on a Linux box without it. macOS and Linux, no build
+step, no Python dependencies.
 
 Open it from a key by adding this to `~/.config/herdr/config.toml`, then reloading
 the config (`prefix+shift+r` by default):

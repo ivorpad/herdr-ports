@@ -1,6 +1,6 @@
 id = "ports"
 name = "Open Ports"
-version = "0.1.0"
+version = "0.1.1"
 min_herdr_version = "0.7.5"
 description = "Browse listening ports and kill the process holding one"
 platforms = ["macos", "linux"]

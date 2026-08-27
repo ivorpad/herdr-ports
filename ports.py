@@ -9,8 +9,10 @@ Run modes:
 
 import json
 import os
+import pwd
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -103,6 +105,51 @@ class Port(object):
         return {k: getattr(self, k) for k in self.__slots__}
 
 
+SCAN_ERROR = None       # set when no supported tool is available
+
+
+def have(cmd):
+    return shutil.which(cmd) is not None
+
+
+def _proc_owner(pid):
+    try:
+        uid = os.stat("/proc/%d" % pid).st_uid
+    except OSError:
+        return -1, "?"
+    try:
+        return uid, pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return uid, str(uid)
+
+
+def _ss(include_udp):
+    """Linux without lsof: ss speaks the same facts in a different shape."""
+    args = ["ss", "-tulpnH"] if include_udp else ["ss", "-tlpnH"]
+    try:
+        out = subprocess.run(args, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for raw in out.stdout.decode("utf-8", "replace").splitlines():
+        parts = raw.split()
+        if len(parts) < 5:
+            continue
+        netid, state, local = parts[0], parts[1], parts[4]
+        proto = "TCP" if netid.startswith("tcp") else "UDP"
+        if proto == "TCP" and state != "LISTEN":
+            continue
+        host, port = _split_hostport(local)
+        if port is None or not port.isdigit():
+            continue
+        users = re.findall(r'\("([^"]+)",pid=(\d+)', raw)
+        for cmd, pid in users or [("?", "0")]:
+            uid, user = _proc_owner(int(pid))
+            rows.append(Port(proto, int(port), host, int(pid), cmd, user, uid))
+    return rows
+
+
 def _lsof(extra):
     cmd = ["lsof", "-nP", "-w", "-F", "pcuLPnT"] + extra
     try:
@@ -125,6 +172,18 @@ def _split_hostport(name):
 
 
 def collect(include_udp=False):
+    global SCAN_ERROR
+    SCAN_ERROR = None
+    if not have("lsof"):
+        if have("ss"):
+            found = {}
+            for r in _ss(include_udp):
+                found[(r.proto, r.port, r.pid)] = r
+            out = sorted(found.values(), key=lambda r: (r.port, r.proto, r.pid))
+            return enrich(out)
+        SCAN_ERROR = "needs lsof (or ss on Linux)"
+        return []
+
     rows = _lsof(["-iTCP", "-sTCP:LISTEN"])
     if include_udp:
         rows += _lsof(["-iUDP"])
@@ -255,7 +314,22 @@ def enrich(rows):
         return rows
     joined = ",".join(str(p) for p in pids)
     cwds, args = {}, {}
+    if not have("lsof") and os.path.isdir("/proc"):
+        for pid in pids:
+            try:
+                cwds[pid] = os.readlink("/proc/%d/cwd" % pid)
+            except OSError:
+                pass
+            try:
+                with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                    # NUL-separated, so a path containing spaces stays intact
+                    argv = fh.read().split(b"\0")
+                args[pid] = " ".join(a.decode("utf-8", "replace") for a in argv if a)
+            except OSError:
+                pass
     try:
+        if not have("lsof"):
+            raise OSError("no lsof")
         out = subprocess.run(["lsof", "-a", "-d", "cwd", "-w", "-p", joined, "-Fpn"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              timeout=8).stdout.decode("utf-8", "replace")
@@ -274,12 +348,19 @@ def enrich(rows):
         for ln in out.splitlines():
             parts = ln.strip().split(None, 3)
             if len(parts) == 4 and parts[0].isdigit():
-                args[int(parts[0])] = (parts[1], parts[2], parts[3])
+                pid = int(parts[0])
+                # /proc already gave a better argv; keep it, take the numbers
+                cmdline = args.get(pid)
+                cmdline = cmdline if isinstance(cmdline, str) else parts[3]
+                args[pid] = (parts[1], parts[2], cmdline)
     except (OSError, subprocess.SubprocessError):
         pass
 
     for r in rows:
-        cpu, rss, cmdline_ = args.get(r.pid, ("0", "0", ""))
+        entry = args.get(r.pid, ("0", "0", ""))
+        if isinstance(entry, str):          # /proc argv, ps never answered
+            entry = ("0", "0", entry)
+        cpu, rss, cmdline_ = entry
         r.args = cmdline_
         try:
             r.cpu, r.rss = float(cpu), int(rss)
@@ -433,7 +514,9 @@ class App(object):
         scope = "TCP + UDP" if self.udp else "TCP listening"
         order = {"port": "by port", "cpu": "by cpu ↓", "mem": "by mem ↓"}[self.sort]
         right = "%d ports · %s · %s" % (len(self.rows), scope, order)
-        if self.toast and time.time() < self.toast_until:
+        if SCAN_ERROR:
+            right, rcol = SCAN_ERROR, fg("red")
+        elif self.toast and time.time() < self.toast_until:
             right = self.toast[0]
             rcol = fg(self.toast[1])
         else:
