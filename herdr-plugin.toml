@@ -1,0 +1,29 @@
+id = "ports"
+name = "Open Ports"
+version = "0.1.0"
+min_herdr_version = "0.7.5"
+description = "Browse listening ports and kill the process holding one"
+platforms = ["macos", "linux"]
+
+# Session-modal popup: doesn't disturb the tab layout.
+[[panes]]
+id = "ports"
+title = "Open ports"
+placement = "popup"
+width = "80%"
+height = "70%"
+command = ["./ports.py"]
+
+# Non-interactive dump, useful for keybinds/scripts and for agents.
+[[actions]]
+id = "list"
+title = "Ports: list listening"
+description = "Print listening ports as JSON to the plugin log"
+command = ["./ports.py", "--json"]
+
+# Lets a keybinding open the popup: type = "plugin_action", command = "ports.open"
+[[actions]]
+id = "open"
+title = "Ports: open popup"
+description = "Open the ports popup in the focused workspace"
+command = ["./herdrctl.py", "plugin.pane.open", '{"plugin_id":"ports","entrypoint":"ports","focus":true}']
