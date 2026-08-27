@@ -842,7 +842,10 @@ def demo(confirm=False, sort="port"):
 if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "--json":
-        print(json.dumps([r.as_dict() for r in collect("--udp" in sys.argv)], indent=2))
+        rows = collect("--udp" in sys.argv)
+        if SCAN_ERROR:
+            sys.stderr.write("ports: %s\n" % SCAN_ERROR)
+        print(json.dumps([r.as_dict() for r in rows], indent=2))
     elif arg == "--demo":
         order = ([a for a in sys.argv if a in ("cpu", "mem", "port")] or ["port"])[0]
         demo("confirm" in sys.argv, order)
